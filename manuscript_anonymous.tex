@@ -1,0 +1,961 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[left=3.0cm,right=3.0cm,top=2.8cm,bottom=2.8cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[expansion=false]{microtype}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage[table]{xcolor}
+\usepackage{siunitx}
+\usepackage{threeparttable}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black]{hyperref}
+
+\newtheorem*{proposition}{Proposition}
+
+\sisetup{mode = match, propagate-math-font = true,
+         table-number-alignment = center}
+\makeatletter
+\renewcommand{\fnum@table}{\textbf{Table~\thetable}}
+\renewcommand{\fnum@figure}{\textbf{Figure~\thefigure}}
+\makeatother
+
+\renewcommand{\baselinestretch}{1.25}\normalsize
+\setlength{\parskip}{0.2em}
+\renewcommand{\thealgorithm}{1}
+
+\title{\bfseries Resource allocation under partial observability against a
+compromise spreading through a segmented network}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-3.0em}
+
+\begin{abstract}
+\noindent
+A defender watching a segmented enterprise network for a compromise that spreads
+by lateral movement must decide where to spend limited monitoring traffic,
+knowing only what unreliable host analyses return. This paper poses that decision
+as resource allocation under partial observability with a traffic budget, and
+introduces belief-guided targeting to make it. The mechanism keeps an exact
+posterior over the compromised hosts in each segment, updated by alarms, and
+sends a fixed number of monitoring agents to the segments of highest posterior
+mean. It needs no training, and its cost is linear in network size. Across
+twenty-six simulated conditions varying network scale and density, analyser reliability and noise,
+and spread locality, it averts more of the outbreak than evidence-blind coverage
+every time, by margins from $0.06$ to $0.39$. A
+confirmatory study on thirty fresh networks, with hypotheses fixed in advance,
+reproduces the effect at $+0.188$ and shows that it survives an adversary steering infection away from segments under
+analysis, falling only to $+0.150$ under complete evasion. Ranking only a random
+subset of segments the size of the monitoring team shows no detectable loss, so
+selection does not need a global view. A proposition establishes that, while
+growth is exponential, the marginal value of an analysis does not depend on when
+it is spent. This explains why three mechanisms that redistribute the same effort
+over time bring no consistent gain: what matters is where monitoring effort goes,
+not when it is spent.
+\end{abstract}
+
+\noindent\textbf{Keywords:} intrusion detection; lateral movement; partially
+observable allocation; agent-based simulation; network segmentation; Bayesian
+filtering
+
+\section{Introduction}\label{sec:intro}
+
+A security team watching an enterprise network for intrusion cannot inspect every
+host. Each analysis has to reach the host it examines, and the traffic it
+generates competes with the traffic the organisation runs its business on, so the
+number of hosts that can be examined in a day is a small fraction of the number
+that exist. The team therefore has to decide where to spend its inspection
+effort. That decision becomes harder when the intrusion spreads from host to host
+while the inspection runs: a host found clean can be compromised an hour later,
+and the segments nobody visits are the ones in which the compromise accumulates.
+
+In this paper, that decision is posed as the allocation of monitoring effort on a
+segmented network under partial observability, with an explicit traffic budget
+and containment of the outbreak as the objective, and a mechanism is introduced
+to make it: \emph{belief-guided targeting}, or the targeting rule for short. The
+mechanism has two parts. It keeps an exact posterior over the number of
+compromised hosts in each segment, advanced by the spread model and updated by
+the alarms that host analyses return, and it sends a fixed number of monitoring
+agents to the segments of highest posterior mean. Its premise is that the outcome
+depends on where monitoring effort goes more than on when it is spent. The rule
+needs no training, and in simulation it averts more of the outbreak than monitoring that ignores the evidence in all twenty-six
+conditions examined, including against an adversary that steers infection away
+from the segments under analysis.
+
+Three features of the problem make this allocation difficult. The state is hidden: one analysis of one host
+detects a compromise only part of the time, and sometimes raises an alarm on a
+host that is clean. The state also grows while it is being inspected, and vendor
+telemetry reports a fastest recorded breakout of twenty-seven seconds
+\cite{zeronet}. Effort cannot be placed freely either, since moving a monitoring
+agent from one segment to another consumes traffic of its own. Effort then has to
+be reached rather than simply placed, as in search along a constrained path,
+which is already NP-hard in its classical form \cite{eagle,trummel}.
+
+Segmentation, which enterprises maintain for quite different reasons, is what
+makes the problem tractable. The joint state of $S$ segments holding $h$ hosts
+each has $(h+1)^S$ configurations, beyond the reach of any filter, whereas the
+state of a single segment has only $h+1$. An exact posterior can therefore be
+kept for each segment, with the spread between segments treated in mean field.
+This factorisation is what lets belief-guided targeting remain exact within a
+segment while its cost stays linear in the size of the network.
+
+The paper makes four contributions: (i) a formulation of monitoring as resource
+allocation on a segmented network carrying a spreading compromise, with
+imperfect per-visit detection, an explicit traffic budget, and containment of
+the outbreak as the objective; (ii) belief-guided targeting, a rule built on an
+exact per-segment posterior, linear in the size of the network, requiring no
+training and selecting without a global view; (iii) a proposition identifying
+the conditions under which the timing of monitoring effort does not matter, which
+explains why three plausible mechanisms that redistribute the same effort over
+time bring no consistent gain; and (iv) an experimental programme that separates
+exploratory from confirmatory work, with the confirmatory study fixing its hypotheses in advance,
+drawing disjoint seeds, and testing the rule against an adversary that reacts to
+being watched.
+
+The rest of the paper is organised as follows. Section~\ref{sec:related} reviews
+the work on allocating search and observation effort, on spreading processes and
+their containment, and on cyber defence, and states the research gap.
+The allocation problem, belief-guided targeting and the proposition on timing
+are presented in Section~\ref{sec:method}. Section~\ref{sec:experiments} sets out
+the experimental design and reports the exploratory and confirmatory results,
+and Section~\ref{sec:discussion} discusses the mechanisms that do not help, the
+conditions for deployment and the limitations of the study.
+Section~\ref{sec:conclusion} concludes.
+
+\section{Related work}\label{sec:related}
+
+Three bodies of work bear on this problem. The theory of search and sensing
+supplies the allocation of effort under uncertainty, the study of spreading
+processes supplies the dynamics and their control, and the cyber defence
+literature supplies the application. Each covers part of the problem studied
+here; none covers all of it.
+
+\subsection{Allocating search and observation effort}
+
+Search theory asks how to allocate a limited search effort over cells that may
+contain a target that moves; Stone, Royset and Washburn \cite{stone} give the
+modern treatment. Two of its results bear directly on the present setting. Eagle
+\cite{eagle} studied the case of a searcher whose path is constrained, so that
+effort must be reached rather than simply placed, a role played here, in simpler
+form, by a flat relocation charge. Trummel and Weisinger \cite{trummel} then proved the
+constrained-path problem NP-hard, and heuristics have been the normal response
+ever since. Little of the subsequent work admits a target that grows, as the
+review of Raap, Preu\ss{} and Meyer-Nieberg \cite{raap} makes clear, and the
+robotics branch surveyed by Chung, Hollinger and Isler \cite{chung} pursues
+targets that evade but do not reproduce. The target in this paper reproduces, and
+detection removes it.
+
+When the effort consists of a fixed number of activations spread over many
+independently evolving states, the allocation becomes a restless bandit problem.
+Whittle \cite{whittle} proposed an index for it, obtained by relaxing the
+activation constraint with a multiplier, and Weber and Weiss \cite{weberweiss}
+gave conditions under which the resulting policy is asymptotically optimal;
+Ni\~no-Mora \cite{ninomora} reviews what the construction now covers. Two recent
+results matter for the negative finding reported here. Ghosh, Raj, Jain and Tambe
+\cite{ghosh} show that indexability alone does not imply the Whittle policy
+performs well, and construct instances in which it is far from optimal. Wang, Xu,
+Taneja and Tambe \cite{wang} learn the index online when the transition model is
+unknown, which is the route a defender without a spread model would have to
+take. The construction is applied in this paper and reported as a negative result
+against a much simpler ranking.
+
+Choosing where to observe in order to reduce uncertainty is studied as sensor
+placement, where submodularity gives approximation guarantees for the static case
+\cite{krause}, and as adaptive submodularity for the sequential one
+\cite{golovin}. Both assume a phenomenon that does not change while it is being
+measured. The phenomenon here grows under observation and is removed by it, so
+neither property can be assumed and the guarantees do not carry over.
+
+\subsection{Spreading processes and their containment}
+
+The dynamics come from the epidemiology of networks \cite{pastor}. A control
+literature then asks how to allocate protection resources to slow a spread,
+posing the allocation as a convex program \cite{preciado}, and Nowzari, Preciado
+and Pappas \cite{nowzari} survey the area. Protection there is allocated with
+full knowledge of the graph and of the infection state. Nearer to the present
+problem is the allocation of diagnostic rather than protective effort. Xia,
+B\"ottcher and Chou \cite{xia} allocate test kits alongside vaccine doses across
+a network, and Bayolo Soler, D\'avila Felipe and Gayraud \cite{bayolo} allocate
+tests by the risk inferred from contact tracing. Both allocate observation, the
+action studied here. Neither charges for reaching the site tested, and neither
+lets the test fail on an infected subject; this paper keeps both of those
+costs.
+
+Containment has also been studied with mobile agents. Network decontamination
+asks how many agents suffice to clean a contaminated graph in which
+contamination returns through unguarded paths; Nisse \cite{nisse} surveys the
+results. The number of agents is treated there as a static minimum to be
+computed, under deterministic cleaning, perfect sensing and free movement. In the
+benign worm literature defenders replicate and chase an infection, and
+Vojnovi\'c and Ganesh \cite{vojnovic} characterise when the chase succeeds, but
+the defender is told where to propagate. Being told where is precisely what is
+missing here.
+
+\subsection{Cyber defence and lateral movement}
+
+CybORG and its CAGE challenges \cite{cage} are the current empirical benchmark
+for defending a segmented network. A fixed roster of reinforcement learning
+defenders is assigned there to fixed zones, and monitoring overhead enters as an
+incidental reward term rather than as an objective. Vyas, Mavroudis and Burnap
+\cite{vyas} review what stands between that line of work and deployment, and
+Palmer, Parry, Harrold and Willis \cite{palmer} survey the methods it uses;
+neither reports a formulation in which the cost of observing is the binding
+constraint. The closest decision-theoretic work is that of Hammar and Stadler,
+who pose intrusion response as a partially observed stochastic game and learn
+near-optimal responses against a dynamic attacker \cite{hammar}, then make the
+learning scale by recursive decomposition \cite{hammar2}. Their defender chooses
+when to act and which response to apply, on alerts that arrive from the whole
+system at no cost. The defender in this paper chooses where to look, pays for
+looking, and sees only the segments it is currently paying for.
+
+Lateral movement is widely detected by classifying authentication or flow graphs.
+Bowman, Laprade, Ji and Huang \cite{bowman} do so with unsupervised graph
+learning, and Larroche \cite{larrochegfm} builds a detector on a graph foundation
+model; the same author shows how much the reported numbers of that literature
+depend on the evaluation protocol \cite{larrocheeval}. All of it is passive
+classification of logs already collected, and none of it decides where to probe,
+so it complements the present work rather than competing with it. Where to place
+detection capacity under a budget is treated statically by Ghosh, Ditale,
+Albanese and Mukherjee \cite{ghoshids}, who place intrusion detection rules by
+set covering with capacity constraints. Their placement is decided once, from the
+topology, before any evidence arrives. The rule studied here re-decides every
+round from the evidence.
+
+\subsection{Research gap}
+
+Four elements define the problem posed in this paper: a compromise that spreads
+while it is being observed, a budget that charges for reaching the place
+observed, per-visit detection that fails, and containment of the outbreak as the
+objective. No treatment keeping all four is known to the authors, and each
+neighbouring literature drops at least one. Search theory drops the growth, while
+epidemic control and sensor placement drop either the partial observability or
+the cost of reaching. Index policies let each arm evolve on its own, whereas
+neighbouring segments here infect one another, and decontamination drops the
+imperfect sensing. Autonomous cyber defence keeps the application but fixes the
+assignment of defenders to zones before the episode begins. The formulation
+adopted here keeps all four elements, and the targeting rule is designed and
+tested within it.
+
+\section{Problem formulation and the targeting rule}\label{sec:method}
+
+\subsection{Problem formulation}
+
+\begin{table}[t]
+\centering\small
+\caption{Notation.}
+\label{tab:notation}
+\setlength{\tabcolsep}{5pt}
+\begin{threeparttable}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$S$, $h$ & Number of segments; hosts per segment \\
+$G$ & Reachability graph over segments; $\mathcal{N}(s)$ the neighbours of $s$ \\
+$I_s(t)$ & Number of compromised hosts in segment $s$ at round $t$ \\
+$b_s(t)$ & Posterior over $I_s(t)$, a distribution on $\{0,\dots,h\}$ \\
+$\beta$, $q$ & Per-host infection probability; probability a spread crosses a boundary \\
+$p_d$, $p_f$ & Detection probability on a compromised host; false-alarm rate on a clean one \\
+$k$, $D$ & Segments held concurrently; minimum dwell, in rounds \\
+$\sigma$, $B$, $T$ & Relocation charge per segment newly held; traffic budget; deadline \\
+$F$ & Number of footholds from which the outbreak starts \\
+$m$ & Segments visible to the selector each round ($m = S$ unless stated) \\
+$\varepsilon$ & Share of infection attempts steered away from monitored segments \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}[flushleft]\footnotesize
+\item Rounds are indexed by $t \in \{1,\dots,T\}$. Quantities the defender
+chooses are $k$, $D$, $m$ and the assumed value of $\beta$; the remainder are
+properties of the network, the compromise or the host analyser.
+\end{tablenotes}
+\end{threeparttable}
+\end{table}
+
+\paragraph{Network.} Segments $s \in \mathcal{S}$, $|\mathcal{S}| = S$, each
+holding $h$ hosts, on a reachability graph $G$ whose edges are the paths a
+firewall policy permits. An analysis costs one unit of traffic, and taking on a
+segment that was not held in the previous round costs a further $\sigma$ units,
+the charge for moving an agent there.
+
+\paragraph{Spread.} The outbreak starts from $F$ footholds placed uniformly at
+random. In each round every compromised host, with probability $\beta$, attempts
+to compromise a host drawn uniformly from its own segment, with probability
+$1-q$, or from an adjacent segment, with probability $q$; the attempt succeeds if
+that host is clean. An evasive adversary additionally redirects a share
+$\varepsilon$ of attempts that would land in a segment currently under analysis
+toward one that is not.
+
+\paragraph{Action and observation.} The defender holds $k$ segments and performs
+one host analysis in each per round. An analysis returns an alarm with
+probability $p_d$ if the host is compromised and $p_f$ if it is clean. An alarm
+on a compromised host is genuine and remediates it, so $I_s$ falls by one. Alarms are the only information
+the defender receives.
+
+\paragraph{Objective.} Traffic is the sum of analyses and relocation charges.
+Monitoring stops once traffic reaches the budget $B$, and the deadline is $T$. The objective is to minimise
+$\mathbb{E}\big[\sum_s I_s(T)\big]$, reported throughout as the share of the
+outbreak averted relative to the same outbreak realisation left undefended. With
+$k$ fixed the instantaneous load is constant, and the whole of the decision is
+where that load falls. Table~\ref{tab:notation} collects the notation.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{f1_setting.pdf}
+\caption{The setting and the per-round loop.}
+\label{fig:setting}
+\end{figure}
+
+\subsection{Per-segment posterior}
+
+The targeting rule keeps, for each segment, a distribution $b_s$ on
+$\{0,\dots,h\}$. Between rounds it
+is advanced by the arrival rates of the spread process, with internal arrivals at
+rate $\beta(1-q)\,i$ and arrivals from neighbours estimated from their current
+posteriors,
+\begin{equation}
+\text{rate}_s(i) \;=\; \beta (1-q)\, i \;+\; \beta q \!\!\sum_{s' \in \mathcal{N}(s)}\!\!
+\frac{\mathbb{E}[I_{s'}]}{|\mathcal{N}(s')|},
+\qquad
+p_s(i) \;=\; \min\Big\{1,\; \text{rate}_s(i)\,\frac{h-i}{h}\Big\}.
+\end{equation}
+An analysis of a uniformly chosen host updates $b_s$ by the likelihood of the
+observation. Because a genuine alarm remediates the host, the posterior after an
+alarm is shifted down by one state with the probability that the alarm was
+genuine,
+\begin{equation}
+\Pr(\text{genuine} \mid I_s = i) \;=\;
+\frac{(i/h)\,p_d}{(i/h)\,p_d + (1-i/h)\,p_f}.
+\end{equation}
+This per-segment chain admits at most one arrival per round, and neighbours enter
+it only through their posterior means. The filter is exact for that chain and an
+approximation for the network as a whole. A posterior that rests on a point mass at zero can never leave it, because the
+internal arrival term is multiplicative in what is already present. The prior
+therefore carries the chance that the segment was seeded before the deployment
+began, as a Binomial with $h$ trials and success probability $F/(Sh)$.
+
+\subsection{Ranking and selection}
+
+Segments are ranked by posterior mean prevalence, and the top $k$ are held for a
+minimum dwell of $D$ rounds each, long enough to amortise the relocation charge.
+A bonus growing with the time since a segment was last analysed can be added to
+its posterior mean, with a weight chosen on training networks; training selected
+a weight of zero in seven of the twelve exploratory cells, and the confirmatory
+study fixes it at zero. Figure~\ref{fig:setting} draws the loop and
+Algorithm~1 states it. Maintaining
+$S$ posteriors on $h+1$ states costs $O(Sh)$ arithmetic per round, against a
+joint state of size $(h+1)^S$.
+
+\begin{algorithm}[t]
+\caption{Belief-guided targeting}
+\begin{algorithmic}[1]
+\State $b_s \gets \text{Binomial}(h, F/(Sh))$ for every segment $s$
+\For{$t = 1$ to $T$ while traffic $< B$}
+  \State $\mathcal{C} \gets$ the segments held for fewer than $D$ rounds
+  \State $\mathcal{V} \gets \mathcal{C} \cup$ a random sample of $\max(k,m)$ segments
+  \State hold the $k$ segments of $\mathcal{V}$ of largest $\mathbb{E}[I_s]$, keeping $\mathcal{C}$ first
+  \State charge $\sigma$ for each segment newly held
+  \For{each held segment $s$}
+    \State analyse one uniformly chosen host, charge one unit of traffic
+    \State $b_s \gets \textsc{Observe}(b_s, \text{alarm})$; remediate the host on a genuine alarm
+  \EndFor
+  \State $b_s \gets \textsc{Predict}(b_s, \beta, q, \{\mathbb{E}[I_{s'}]\}_{s' \in \mathcal{N}(s)})$ for every $s$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{When timing is irrelevant}
+
+Three of the mechanisms examined in this paper vary the amount of monitoring
+effort over time rather than its direction, and none of them brings a consistent
+gain. The following proposition explains why.
+
+\begin{proposition}[Time invariance]
+Consider a segment in the unsaturated regime, so that the expected prevalence
+grows as $\mathbb{E}[I(t)] = I_0 e^{\beta t}$, and suppose the value of removing
+one compromised host at round $t$ is the expected number of hosts absent at the
+deadline as a result, under a branching approximation and without remediation
+feedback. Then the expected marginal value of one host analysis is
+the same at every round $t \in [0,T]$.
+\end{proposition}
+
+\begin{proof}
+A host removed at round $t$ would otherwise have persisted and produced
+descendants for the remaining $T-t$ rounds. Under the branching approximation its
+expected contribution to the count at the deadline is $V(t) = e^{\beta (T-t)}$,
+counting the host itself and its expected descendants. One analysis in a segment
+of prevalence $x(t) = \mathbb{E}[I(t)]/h$ inspects a uniformly chosen host and
+removes a compromised one with probability $x(t)\,p_d$. Its expected marginal
+value is therefore
+\[
+x(t)\,p_d\,V(t)
+\;=\; \frac{I_0 e^{\beta t}}{h}\, p_d \, e^{\beta (T-t)}
+\;=\; \frac{I_0\,p_d}{h}\, e^{\beta T},
+\]
+which does not depend on $t$.
+\end{proof}
+
+Prevalence rises at exactly the rate at which the value of a late detection
+falls, and the two cancel. Within that regime, a policy that concentrates effort
+in time trades equal quantities and has nothing to gain.
+
+The exponential regime is an idealisation. In the simulated networks the
+undefended spread stays within seven per cent of $F e^{\beta t}$ over the first
+fifty rounds, and is overestimated by it by 23 per cent at round one hundred, as
+new infections increasingly fall on hosts already compromised in the same
+segment. The proposition is therefore exact only in the early phase, and whether
+its conclusion survives saturation is an empirical question, which the
+experiments with time-varying headcounts address.
+
+\subsection{Implementation and verification}
+
+The simulator, the filter and the policies are implemented in Python with NumPy,
+in about five hundred lines, and run on one core. Four checks, collected in a
+verification script of the reproducibility package, test the implementation
+independently of any result. Run on data drawn from its own per-segment chain,
+the filter is calibrated in expectation: over 20{,}000 simulated segments its
+average posterior mean matches the average true count to within $1.1$ standard
+errors at every checkpoint. Run without observations, the rule's prediction model
+tracks the simulated undefended spread to within one per cent over the first
+hundred rounds, and overestimates it by 17 per cent at round two hundred and by
+31 per cent at the deadline, because the mean-field coupling between segments
+ignores the clustering of real infections. Recomputing traffic from recorded
+trajectories reproduces the recorded totals exactly, and spending stops within
+one round of the budget, overshooting it by at most sixteen units in 3{,}500 in
+the deployments checked. The priority index obtained by Lagrangian relaxation is
+indexable at every spread rate from $0$ to $0.12$ over $401$ price levels, so the
+negative result reported for that index concerns the index itself and not a
+faulty implementation. Finally, each arm draws its outbreak from the same seed
+and independently of every other arm, so all arms face the same outbreak
+realisation within a network, and rerunning one arm leaves the results of the
+others unchanged.
+
+\section{Experimental evaluation}\label{sec:experiments}
+
+\subsection{Experimental design}
+
+Exploratory and confirmatory work are separated. The exploratory studies chose
+the hyperparameters and mapped the conditions under which the rule behaves well.
+The confirmatory study then fixed its hypotheses and all hyperparameters before
+running, and drew network and outbreak seeds disjoint from every seed used in the
+exploratory work.
+
+\paragraph{Arms.} All arms carry the same headcount, dwell and budget, and the
+same filter where they use one. They differ only in how segments are ranked.
+Evidence-blind coverage goes wherever has been left longest and has no
+hyperparameter. The model-free allocator ranks by the observed rate of alarms
+with an upper-confidence bonus, whose constant is swept over
+$\{0.1, 0.3, 0.6, 1.2, 2.5\}$ and chosen on the training networks exactly as the
+targeting rule's bonus weight is swept over $\{0, 0.075, 0.15, 0.3\}$, so that
+neither side receives more tuning. The confirmatory, density and sweep studies
+use the values training selected for their configuration: no bonus for the
+targeting rule and a constant of $0.1$ for the model-free allocator. A further
+arm is given the true prevalence, and bounds what a perfect filter would buy.
+
+\paragraph{Statistics.} Within a network every arm faces the same outbreak
+realisation, so comparisons are paired on the outbreak as well as on the network.
+Differences are tested with a paired Wilcoxon signed-rank test and reported with
+a normal-approximation confidence interval on the mean paired difference. The
+confirmatory study adds the matched-pairs rank-biserial correlation as an effect
+size. No correction for multiple comparisons is applied to the exploratory
+sweeps, which are descriptive, although each of the twenty-six comparisons with
+coverage stays significant at the 5 per cent level under a Holm correction across
+all of them. The confirmatory hypotheses are three, fixed in advance.
+
+\paragraph{Parameters.} Table~\ref{tab:config} gives the baseline configuration.
+Sixty segments of twenty hosts on a reachability graph of mean degree three
+stand for a policy-segmented enterprise network. Practice is far denser: vendor
+telemetry reports a median of eighty-five per cent of internal systems reachable
+from a compromised host on the first hop \cite{zeronet}, and density is therefore
+swept up to a mean degree of thirty, at which half the network is one hop away.
+From five footholds, the undefended outbreak ends the deployment with between 46
+and 832 of the 1{,}200 hosts compromised, depending on the spread rate. Taking a
+round as one minute, a horizon of 250 rounds spans about four hours. Detection
+probability and false-alarm rate are properties of the host analyser rather than
+choices of the defender, and both are swept across their plausible range. The
+twenty-six conditions reported are the four spread regimes, the fifteen distinct
+cells of the scale and sensitivity sweeps, the four reachability densities and the
+three levels of adversary evasion.
+
+\begin{table}[t]
+\centering\small
+\caption{Baseline configuration.}
+\label{tab:config}
+\setlength{\tabcolsep}{5pt}
+\begin{threeparttable}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Quantity & Symbol & Value \\
+\midrule
+Segments; hosts per segment & $S$, $h$ & 60; 20 \\
+Mean degree of the reachability graph & & 3 \\
+Footholds & $F$ & 5 \\
+Spread rate; horizon & $\beta$, $T$ & 0.02; 250 rounds \\
+Boundary-crossing probability & $q$ & 0.3 \\
+Detection probability; false-alarm rate & $p_d$, $p_f$ & 0.5; 0.02 \\
+Segments held; minimum dwell & $k$, $D$ & 12; 10 rounds \\
+Relocation charge & $\sigma$ & 4 traffic units \\
+Traffic budget & $B$ & 3{,}500 \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}[flushleft]\footnotesize
+\item The exploratory campaign varies the spread rate and horizon over
+$(\beta, T) \in \{(0.01, 250), (0.02, 250), (0.04, 250), (0.08, 125)\}$ and the
+budget over 8, 14 and 20 traffic units per round; the sweeps vary one quantity at
+a time from this configuration, scaling $k$ and $B$ with $S$ in the scale sweep.
+\end{tablenotes}
+\end{threeparttable}
+\end{table}
+
+\subsection{Exploratory results}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{f2_main.pdf}
+\caption{Held-out performance and sensitivity to a misspecified rate.}
+\label{fig:main}
+\end{figure}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Share of the outbreak averted on the held-out networks.}
+\label{tab:main}
+\setlength{\tabcolsep}{4.5pt}
+\begin{threeparttable}
+\begin{tabular}{@{}l S[table-format=3.0] S S S S S[table-format=1.3] @{\,}l@{}}
+\toprule
+& {Undef.} & \multicolumn{4}{c}{Share of the outbreak averted} &
+\multicolumn{2}{c}{Targeting $-$ cov.} \\
+\cmidrule(lr){3-6}\cmidrule(l){7-8}
+{Rate / horizon} & {hosts} & {Coverage} & {Model-free} & {Targeting} &
+{Perfect} & {Diff.} & \\
+\midrule
+0.01 / 250 &  46 & 0.562 & 0.634 & 0.625 & 0.981 & 0.063 & \textsuperscript{**} \\
+0.02 / 250 & 188 & 0.419 & 0.638 & 0.713 & 0.977 & 0.294 & \textsuperscript{***} \\
+0.04 / 250 & 832 & 0.253 & 0.335 & 0.357 & 0.897 & 0.104 & \textsuperscript{***} \\
+0.08 / 125 & 815 & 0.077 & 0.112 & 0.152 & 0.430 & 0.076 & \textsuperscript{***} \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}[flushleft]\footnotesize
+\item Higher is better. Each row pools the three traffic budgets over the twenty
+held-out networks, $n = 60$ paired comparisons. Coverage, model-free and
+targeting are deployable rules; the perfect-knowledge column is given the true
+prevalence and is an upper bound. Undefended hosts is the mean number of hosts
+compromised at the deadline when nothing is monitored, out of 1{,}200, from five
+footholds. Differences are targeting minus
+evidence-blind coverage on the same outbreak realisation, tested with a paired
+Wilcoxon signed-rank test: \textsuperscript{**}$\,p<0.01$,
+\textsuperscript{***}$\,p<0.001$.
+\end{tablenotes}
+\end{threeparttable}
+\end{table}
+
+Forty networks were generated, twenty for choosing hyperparameters and twenty
+held out. Targeting averts more of the outbreak than evidence-blind coverage in
+every regime, by the margins Table~\ref{tab:main} reports with their
+significance. The margin is largest in the middle, at $+0.294$, which is
+consistent with there being little worth targeting at the lowest rate and with
+the outbreak outrunning any budget at the highest. Figure~\ref{fig:main}(a) plots the levels.
+
+Against the model-free allocator, which sees the same alarms but holds no model
+of how the compromise moves, the margin is much narrower: $-0.009$ ($p=0.67$),
+$+0.075$ ($p=0.002$), $+0.023$ ($p=0.16$) and $+0.041$ ($p=0.008$). The model
+adds nothing at the slowest rate, where there is little to predict, and two to
+eight points at the faster ones, significantly at two of the three.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{f3_sweeps.pdf}
+\caption{Scale and sensitivity.}
+\label{fig:sweeps}
+\end{figure}
+
+Figure~\ref{fig:sweeps} sweeps four quantities an operator does not choose, on
+twenty further networks, the same at every level.
+Growing the network from thirty to two hundred and forty segments, which is six
+hundred to four thousand eight hundred hosts, leaves the advantage over coverage
+intact and shows no downward trend: $+0.123$, $+0.333$, $+0.170$ and $+0.240$,
+each significant under the paired test, and varying the hosts per segment from
+ten to forty, a sweep not drawn in the figure, gives $+0.153$, $+0.333$ and
+$+0.250$. A full two hundred and fifty round
+deployment on the three largest networks took $0.40$, $0.86$ and $1.60$ seconds,
+doubling as the network doubles, in line with the $O(Sh)$ cost. Sweeping the
+detection probability from $0.2$ to $0.95$ keeps the advantage significant
+throughout; it peaks in the middle at $+0.333$ and falls to $+0.128$ where
+detection is reliable enough for coverage nearly to suffice. Sweeping the
+false-alarm rate from zero to one in ten erodes the advantage from $+0.354$ to
+$+0.183$ without removing it. The advantage is largest, $+0.393$, when the spread
+rarely crosses segment boundaries, and falls to $+0.190$ when it crosses
+often.
+
+The defender holds one assumed spread rate and uses it both to filter and to
+rank. On twenty networks, pooled over two budgets, underestimating it costs
+nothing measurable: at a quarter of the true rate the point estimates even
+favour it, by $+0.038$ and $+0.040$, though not significantly. Overestimating twofold costs
+$-0.037$ and $-0.034$, neither significant. Overestimating fourfold costs
+$-0.199$ and $-0.070$ ($p<0.0001$), and at the lower true rate it drops the rule
+below the evidence-blind floor, as Figure~\ref{fig:main}(b) shows. Overestimation
+flattens the posterior across segments and destroys the discrimination the rule
+depends on. An uncertain defender should therefore assume the slower spread.
+
+\subsection{Confirmatory results}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{f4_confirm.pdf}
+\caption{Reactive adversary, partial visibility, and reachability density.}
+\label{fig:confirm}
+\end{figure}
+
+Three hypotheses were fixed before this study ran. H1: targeting averts more than
+coverage against an adversary that does not react. H2: that advantage narrows
+under evasion but remains positive. H3: selecting from a random subset of
+segments costs nothing against a global ranking. Thirty networks were drawn from
+seeds used nowhere else, and all hyperparameters were frozen at their exploratory
+values.
+
+H1 is supported. Targeting averts $0.739$ against $0.551$ for coverage, a paired
+difference of $+0.188$ ($p<0.001$, 95\% CI $[+0.13,+0.25]$, rank-biserial
+$r=+0.91$).
+
+H2 is supported. As the adversary steers infection away from segments under
+analysis, the advantage remains significant at every level of evasion while its
+point estimate narrows, to $+0.175$ at half evasion and $+0.150$ at complete
+evasion ($p<0.001$, $r=+0.85$ and $r=+0.86$), as Figure~\ref{fig:confirm}(a)
+shows. Evasion costs the rule about a
+fifth of its margin and costs an allocator with perfect knowledge nothing at all.
+The loss therefore lies in the belief and not in the selection. The model-free
+allocator suffers more: the margin of targeting over it, $+0.041$ and $+0.025$
+and not significant without evasion and at half evasion, widens to $+0.099$
+($p=0.001$) under complete evasion.
+
+H3 is supported. Ranking a random subset of twelve, twenty or thirty segments,
+together with the incumbents, differs from ranking all sixty by $+0.013$,
+$+0.028$ and $+0.022$, none significant, as Figure~\ref{fig:confirm}(b) shows.
+Absence of significance is not equivalence, so the bound matters: the one-sided
+95 per cent limits exclude a loss larger than $0.034$ for every subset size. A
+selector that sees only as many segments as it can hold therefore shows no
+detectable loss against one that sees the whole network, and the rule does not
+depend on a console with a global view.
+
+Reachability density was swept separately on twenty-five further networks.
+Raising the mean segment degree from three to thirty shrinks the segment graph
+diameter from eight to two and brings half the network within one hop. The
+advantage over coverage holds at $+0.219$, $+0.152$, $+0.161$ and $+0.142$,
+significant throughout, as Figure~\ref{fig:confirm}(c) shows. The rule therefore
+does not depend on the sparse policy graph of the main study, which matters
+because field reports describe dense internal reachability.
+
+\section{Discussion}\label{sec:discussion}
+
+\subsection{Mechanisms that do not help}
+
+Four mechanisms that appear natural here were tested against the targeting rule
+or its constant headcount, and none of them improved on it consistently. They are
+reported at length because mechanisms adopted on intuition or metaphor rather
+than analysis invite the scepticism S\"orensen \cite{sorensen} expresses, and a
+negative result delimits the design space for whoever tries them next.
+
+A priority index in the sense of Whittle \cite{whittle} was derived by relaxing
+the budget with a multiplier. It proved well defined: sweeping the price over
+$401$ levels produced no violation of indexability at any spread rate from $0$ to
+$0.12$. The index rises with prevalence at low spread rates and becomes
+single-peaked above roughly $0.05$, so that a lightly infected segment outranks a
+saturated one. Ranking by it nevertheless never beat ranking by posterior mean,
+including at the higher spread rates where the two orders genuinely differ: the
+differences were $-0.009$, $-0.045$, $-0.019$ and $-0.021$ across the four
+regimes, significant only at a spread rate of $0.02$ ($p<0.01$). The finding is consistent with the result of Ghosh
+and colleagues \cite{ghosh} that indexability on its own does not imply the
+Whittle policy performs well. A possible reason particular to this problem lies in
+the relaxation itself. The index is computed for one segment in isolation, with
+the pressure from its neighbours held constant, and it minimises a discounted
+running count of the hosts compromised in that segment, whereas the defender is
+judged on the count at the deadline across segments that infect one another.
+
+The other three vary the headcount over time, and each was compared, on the
+twenty held-out exploratory networks at three spread rates, with a constant
+headcount performing the same total number of analyses. Ranking and placement
+are the same in both arms, so only the timing of the effort differs. Letting the
+headcount follow a price, so that the number of segments held rises and falls
+with the evidence, fell short of the constant headcount in all six comparisons
+over two budgets, by $0.03$ to $0.09$ of the outbreak, and significantly in
+four.
+A schedule that front-loads the effort, starting at twice the constant headcount
+and falling towards one by the deadline, was not consistently better or worse:
+it lost by $0.11$ at spread rates of $0.02$ and $0.08$ ($p<0.01$) and won by
+$0.08$ at $0.04$ ($p=0.03$). Growing the headcount by one on every genuine
+detection, the agent-multiplication idea, made no detectable difference at any
+spread rate, with differences of $+0.037$, $-0.010$ and $+0.005$.
+The time-invariance proposition predicts the absence of a systematic gain from
+moving effort in time while growth is exponential; the mixed result of the
+front-loaded schedule is consistent with the failure of that assumption under
+saturation, where the sign of the effect can depend on the regime.
+
+\subsection{Deployment considerations}
+
+The rule is cheap enough to deploy. It maintains one distribution of $h+1$
+numbers per segment and costs $O(Sh)$ arithmetic per round, with no training
+phase and no labelled data; a full 250-round deployment on four thousand eight
+hundred hosts took $1.6$ seconds on one core, about six milliseconds a round. The only quantity shared between segments
+is each neighbour's posterior mean, and selection needs no global ranking, so the
+computation distributes along the reachability graph.
+
+Three inputs must come from the operator. The segmentation and reachability graph
+are already maintained as firewall policy. The detection probability and
+false-alarm rate of the host analyser are measurable by calibration against
+known-good and known-bad hosts. The rule kept a significant advantage over
+coverage at every analyser quality swept, from $p_d = 0.2$ to $0.95$ and up to a
+false-alarm rate of one in ten, but it was given the true values in each case.
+The spread rate is the hardest input, and the
+misspecification result is the practical answer: an operator who does not know it
+should assume a slow one.
+
+\subsection{Threats to validity and limitations}
+
+The spread is a single contagion process on a synthetic reachability graph, and
+nothing has been run against a captured enterprise topology or a recorded
+intrusion. Parameters are sourced from field reporting and the structural ones
+are swept, but the study is a simulation study and its numbers are properties of
+the model rather than measurements of a network. The evasive adversary reacts to
+which segments are under analysis, but it neither learns the defender's rule nor
+times its actions, and nothing here is claimed against a strategic attacker. Host
+analysis is reduced to one detection probability and one false-alarm rate, where
+a real endpoint agent returns scores from many detectors of differing
+reliability. Relocation is charged as a flat cost per segment newly held rather
+than by network distance, and traffic counts analyses and relocations rather than
+bytes or endpoint load. The
+comparison is against allocators implemented for this study rather than against a
+published system, which establishes a boundary against a class of methods and not
+a result against a named competitor. Finally, the defender is given the number of
+initial footholds, the boundary-crossing probability and the true detection and
+false-alarm rates of the analyser, so the model knowledge granted for free is
+wider than the misspecification sweep, which perturbs only the spread rate,
+tests.
+
+Two measurements indicate where further effort belongs. The gap to an allocator
+with perfect knowledge is between $0.26$ and $0.54$ of the outbreak, far larger
+than any difference between ranking rules. The filter, not the ranking, is
+therefore the binding constraint. Its absolute level is also not trustworthy.
+Measured on ten networks in the confirmatory configuration, the posterior is
+roughly calibrated at round fifty, believing $1.1$ times the true compromise,
+then grows steadily pessimistic, believing $2.7$ times the truth at the deadline.
+This is consistent with the behaviour of the prediction model on its own, which
+overestimates the undefended spread late in the deployment because its
+mean-field coupling ignores the clustering of real infections; segments that go
+unanalysed are advanced by that model alone, and each passes its excess on to
+its neighbours. The rule uses only the order of the posterior means, so an
+inflation shared across segments leaves its decisions unchanged, but whether the
+inflation is shared has not been measured. A coupling that tracks clustering is
+the clearest route to closing part of the gap. The second
+measurement is statistical. A pooled standard deviation of $0.153$ for the paired
+difference between targeting and the model-free allocator puts the sample needed
+to detect an effect of $0.03$ at eighty per cent power at about two hundred
+networks. The margin over that baseline should therefore be read as a sign
+rather than a precise quantity: the point estimate favours targeting in
+twenty-three of the twenty-six conditions, significantly in eight, and favours
+the model-free allocator significantly in none.
+Studies of this kind run at thirty networks cannot resolve differences of a few
+points either way.
+
+\section{Conclusion}\label{sec:conclusion}
+
+This paper has posed the monitoring of a segmented enterprise network under a
+spreading compromise as resource allocation under partial observability, and has
+introduced belief-guided targeting to make the allocation. The mechanism keeps an
+exact posterior per segment and sends a fixed number of monitoring agents to the
+segments of highest posterior mean, at a cost linear in the size of the network
+and without training. Its central finding is that where monitoring effort goes
+matters more than when it is spent. Directing the effort by the posterior
+averted between $0.06$ and $0.39$ more of the outbreak than evidence-blind
+coverage in each of the twenty-six simulated conditions, whereas three mechanisms
+that redistribute the same effort over time brought no consistent gain, as the
+time-invariance proposition anticipates while growth is exponential.
+
+The evidence for these claims was built in layers, each guarding against a
+different way of being wrong. The implementation was verified before results
+were interpreted: the filter is calibrated in expectation on data drawn from its
+own model, the prediction model reproduces the simulated spread to within one per
+cent over the first hundred rounds, traffic accounting is exact, and the priority
+index is indexable over the whole range of spread rates studied. Hyperparameters
+were chosen on training networks and every exploratory comparison is reported on
+held-out networks, with the model-free baseline tuned by the same procedure as the
+targeting rule. The claims that matter most were then tested a second time, in a
+confirmatory study whose three hypotheses were fixed in advance and whose thirty
+networks were drawn from seeds used nowhere else. All three were supported: the
+advantage over coverage reproduced at $+0.188$, it survived an adversary that
+steers infection away from analysed segments, and ranking only a team-sized
+random subset of segments showed no loss larger than $0.034$. Sweeps of network
+scale, reachability density, analyser reliability and noise, spread locality and
+a misspecified spread rate bound the conditions under which these results hold,
+and the code, the raw results and the verification script are released so that
+each number can be regenerated.
+
+This validation is internal to the model. Every result comes from simulation on
+synthetic reachability graphs with a single contagion process, against an
+adversary that reacts to being watched but does not learn the defender's rule,
+and none has yet been confirmed on a recorded intrusion or a captured enterprise
+topology. The filter is the weakest link: its ranking is effective, but its
+absolute estimates grow pessimistic late in a deployment, and the gap to an
+allocator with perfect knowledge, between $0.26$ and $0.54$ of the outbreak, is
+larger than any difference between ranking rules. The margin over a model-free
+allocator given equal tuning is also narrower than the margin over coverage: it
+favours targeting in twenty-three of the twenty-six conditions, but significantly
+in only eight.
+
+External validation is therefore the next step, in three stages of increasing
+realism. The first is to replay the rule against authentication and flow logs of
+the kind used to evaluate lateral movement detectors \cite{bowman,larrocheeval},
+with host analyses simulated on machines whose compromise is known from the
+labels. The second is to embed it as a defender in an established cyber defence
+environment such as CybORG \cite{cage}, where it can be compared with learned
+defenders under a common protocol. The third is a pilot on an instrumented
+laboratory network, which alone can measure what an analysis actually costs in
+traffic. In parallel, replacing the mean-field coupling between segments with one
+that tracks the clustering of infections is the most direct route to closing part
+of the gap to perfect knowledge. Beyond this application, any setting in which
+observation is costly, the observed phenomenon grows, and observation removes it
+shares the structure studied here.
+
+\section*{Declarations}
+
+\section*{Acknowledgements}
+
+\section*{Declaration of generative AI and AI-assisted technologies in the
+manuscript preparation process}
+
+\begin{thebibliography}{99}\small
+
+\bibitem{zeronet} Zero Networks, 2026 Lateral Movement Exposure Report, vendor
+telemetry from 312 environments, 2026.
+
+\bibitem{eagle} J.N. Eagle, The optimal search for a moving target when the
+search path is constrained, Oper. Res. 32 (5) (1984) 1107--1115.
+\url{https://doi.org/10.1287/opre.32.5.1107}.
+
+\bibitem{trummel} K.E. Trummel, J.R. Weisinger, Technical note: the complexity
+of the optimal searcher path problem, Oper. Res. 34 (2) (1986) 324--327.
+\url{https://doi.org/10.1287/opre.34.2.324}.
+
+\bibitem{stone} L.D. Stone, J.O. Royset, A.R. Washburn, Optimal Search for
+Moving Targets, International Series in Operations Research and Management
+Science, Springer, 2016. \url{https://doi.org/10.1007/978-3-319-26899-6}.
+
+\bibitem{raap} M. Raap, M. Preu\ss{}, S. Meyer-Nieberg, Moving target search
+optimization: a literature review, Comput. Oper. Res. 105 (2019) 132--140.
+\url{https://doi.org/10.1016/j.cor.2019.01.004}.
+
+\bibitem{chung} T.H. Chung, G.A. Hollinger, V. Isler, Search and pursuit-evasion
+in mobile robotics: a survey, Auton. Robots 31 (4) (2011) 299--316.
+\url{https://doi.org/10.1007/s10514-011-9241-4}.
+
+\bibitem{pastor} R. Pastor-Satorras, C. Castellano, P. Van Mieghem,
+A. Vespignani, Epidemic processes in complex networks, Rev. Mod. Phys. 87 (3)
+(2015) 925--979. \url{https://doi.org/10.1103/RevModPhys.87.925}.
+
+\bibitem{preciado} V.M. Preciado, M. Zargham, C. Enyioha, A. Jadbabaie,
+G.J. Pappas, Optimal resource allocation for network protection against
+spreading processes, IEEE Trans. Control Netw. Syst. 1 (1) (2014) 99--108.
+\url{https://doi.org/10.1109/TCNS.2014.2310911}.
+
+\bibitem{nowzari} C. Nowzari, V.M. Preciado, G.J. Pappas, Analysis and control of
+epidemics: a survey of spreading processes on complex networks, IEEE Control
+Syst. Mag. 36 (1) (2016) 26--46.
+\url{https://doi.org/10.1109/MCS.2015.2495000}.
+
+\bibitem{xia} M. Xia, L. B\"ottcher, T. Chou, Controlling epidemics through
+optimal allocation of test kits and vaccine doses across networks, IEEE Trans.
+Netw. Sci. Eng. 9 (3) (2022) 1422--1436.
+\url{https://doi.org/10.1109/TNSE.2022.3144624}.
+
+\bibitem{bayolo} G. Bayolo Soler, M. D\'avila Felipe, G. Gayraud, Test
+allocation based on risk of infection from first and second order contact
+tracing, PLoS ONE 20 (4) (2025) e0320291.
+\url{https://doi.org/10.1371/journal.pone.0320291}.
+
+\bibitem{whittle} P. Whittle, Restless bandits: activity allocation in a
+changing world, J. Appl. Probab. 25 (A) (1988) 287--298.
+\url{https://doi.org/10.1017/S0021900200040420}.
+
+\bibitem{weberweiss} R.R. Weber, G. Weiss, On an index policy for restless
+bandits, J. Appl. Probab. 27 (3) (1990) 637--648.
+\url{https://doi.org/10.1017/S0021900200039176}.
+
+\bibitem{ninomora} J. Ni\~no-Mora, Markovian restless bandits and index
+policies: a review, Mathematics 11 (7) (2023) 1639.
+\url{https://doi.org/10.3390/math11071639}.
+
+\bibitem{ghosh} A. Ghosh, A. Raj, M. Jain, M. Tambe, Indexability is not enough
+for Whittle: improved, near-optimal algorithms for restless bandits, in:
+Proceedings of the International Conference on Autonomous Agents and Multiagent
+Systems (AAMAS), 2023, pp. 1294--1302. arXiv:2211.00112.
+
+\bibitem{wang} K. Wang, L. Xu, A. Taneja, M. Tambe, Optimistic Whittle index
+policy: online learning for restless bandits, in: Proceedings of the AAAI
+Conference on Artificial Intelligence, vol. 37 (8), 2023, pp. 10131--10139.
+\url{https://doi.org/10.1609/aaai.v37i8.26207}.
+
+\bibitem{krause} A. Krause, A.P. Singh, C. Guestrin, Near-optimal sensor
+placements in Gaussian processes: theory, efficient algorithms and empirical
+studies, J. Mach. Learn. Res. 9 (2008) 235--284.
+
+\bibitem{golovin} D. Golovin, A. Krause, Adaptive submodularity: theory and
+applications in active learning and stochastic optimization, J. Artif. Intell.
+Res. 42 (2011) 427--486.
+
+\bibitem{nisse} N. Nisse, Network decontamination, in: Distributed Computing by
+Mobile Entities, Lecture Notes in Computer Science, vol. 11340, Springer, 2019,
+pp. 516--548. \url{https://doi.org/10.1007/978-3-030-11072-7_19}.
+
+\bibitem{vojnovic} M. Vojnovi\'c, A.J. Ganesh, On the race of worms, alerts and
+patches, IEEE/ACM Trans. Netw. 16 (5) (2008) 1066--1079.
+\url{https://doi.org/10.1109/TNET.2007.909678}.
+
+\bibitem{cage} M. Kiely, et al., CAGE Challenge 4: a scalable multi-agent
+reinforcement learning gym for autonomous cyber defence, AI Mag. (2025).
+\url{https://doi.org/10.1002/aaai.70021}.
+
+\bibitem{vyas} S. Vyas, V. Mavroudis, P. Burnap, Towards the deployment of
+realistic autonomous cyber network defence: a systematic review, ACM Comput.
+Surv. 58 (1) (2025) 1--36. \url{https://doi.org/10.1145/3729213}.
+
+\bibitem{palmer} G. Palmer, C. Parry, D.J.B. Harrold, C. Willis, Deep
+reinforcement learning for autonomous cyber defence: a survey, arXiv preprint
+arXiv:2310.07745, 2023. \url{https://doi.org/10.48550/arXiv.2310.07745}.
+
+\bibitem{hammar} K. Hammar, R. Stadler, Learning near-optimal intrusion
+responses against dynamic attackers, IEEE Trans. Netw. Serv. Manage. 21 (1)
+(2023) 1158--1177. \url{https://doi.org/10.1109/TNSM.2023.3293413}.
+
+\bibitem{hammar2} K. Hammar, R. Stadler, Scalable learning of intrusion response
+through recursive decomposition, in: Decision and Game Theory for Security,
+Lecture Notes in Computer Science, Springer, 2023, pp. 172--192.
+\url{https://doi.org/10.1007/978-3-031-50670-3_9}.
+
+\bibitem{bowman} B. Bowman, C. Laprade, Y. Ji, H.H. Huang, Detecting lateral
+movement in enterprise computer networks with unsupervised graph AI, in:
+Proceedings of the International Symposium on Research in Attacks, Intrusions
+and Defenses (RAID), 2020, pp. 257--268.
+
+\bibitem{larrochegfm} C. Larroche, Designing a reliable lateral movement
+detector using a graph foundation model, arXiv preprint arXiv:2504.13527, 2025.
+
+\bibitem{larrocheeval} C. Larroche, On fair and realistic performance
+evaluations for graph-based lateral movement detectors, arXiv preprint
+arXiv:2607.29390, 2026.
+
+\bibitem{ghoshids} A. Ghosh, D. Ditale, M. Albanese, P. Mukherjee, Optimizing
+IDS rule placement via set covering with capacity constraints, Comput. Secur.
+161 (2025) 104748. \url{https://doi.org/10.1016/j.cose.2025.104748}.
+
+\bibitem{sorensen} K. S\"orensen, Metaheuristics: the metaphor exposed, Int.
+Trans. Oper. Res. 22 (1) (2015) 3--18.
+\url{https://doi.org/10.1111/itor.12001}.
+
+\end{thebibliography}
+
+\end{document}

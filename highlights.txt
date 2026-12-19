@@ -1,0 +1,5 @@
+Monitoring a spreading network compromise is posed as allocation under a budget.
+Belief-guided targeting ranks segments by an exact per-segment posterior.
+It beats evidence-blind coverage in all 26 simulated conditions tested.
+The advantage survives an adversary that avoids segments under analysis.
+Ranking a team-sized random subset of segments shows no detectable loss.
