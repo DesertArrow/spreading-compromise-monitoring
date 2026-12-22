@@ -119,8 +119,10 @@ def check_traffic(n=10):
         over = pol.traffic - 3500
         good = recount == pol.traffic and over <= one_round
         ok &= good
+        spent = next(i + 1 for i, fr in enumerate(pol.frames) if fr["traffic"] >= 3500)
         print(f"   net {k}: recorded {pol.traffic}  recomputed {recount}"
-              f"  overshoot {over:+d} (bound {one_round})  {'ok' if good else 'MISMATCH'}")
+              f"  overshoot {over:+d} (bound {one_round})  budget spent at round {spent}"
+              f"  ({3500 / spent:.1f} units a round)  {'ok' if good else 'MISMATCH'}")
     print("   PASS" if ok else "   FAIL")
     return ok
 

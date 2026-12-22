@@ -1,6 +1,6 @@
 # spreading-compromise-monitoring
 
-Code, data and manuscript for *Resource allocation under partial observability against a compromise spreading through a segmented network*.
+Code and data for *Resource allocation under partial observability against a compromise spreading through a segmented network*.
 
 Everything reported in the manuscript is produced by the files in this
 repository. Python 3.11 or later with NumPy, SciPy and Matplotlib; one core; no
@@ -46,12 +46,10 @@ example `python3 confirm.py 30 confirm.json`.
 | `style.py` | the figure style: serif type matching the body text, a four-hue palette ordered by lightness on the blue-yellow axis, and a marker shape and dash pattern per series so every figure reads in greyscale and under colour blindness |
 | `figures.py` | produces `f1_setting.pdf`, `f2_main.pdf`, `f3_sweeps.pdf`, `f4_confirm.pdf` |
 
-## Manuscript
+## Video
 
-`manuscript_anonymous.tex` and `manuscript_anonymous.pdf`, the anonymised
-version under review, which compiles with the four figure files beside it.
-`highlights.txt` holds the five article highlights, and `rule_process.mp4` is a
-29-second video of one run of the rule on a network of sixty segments.
+`rule_process.mp4` is a 29-second video of one run of the rule on a network of
+sixty segments.
 
 ## Outputs
 
